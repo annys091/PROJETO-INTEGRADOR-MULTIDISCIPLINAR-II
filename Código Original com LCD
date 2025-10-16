@@ -1,0 +1,143 @@
+#include <LiquidCrystal.h>
+
+// Pinos dos sensores
+#define TRIG1 2
+#define ECHO1 16
+#define TRIG2 4
+#define ECHO2 5
+
+// Pinos de LED, botão e buzzer
+#define LED_PIN 18
+#define BUTTON_PIN 19
+#define BUZZER_PIN 23
+
+// Limite máximo de pessoas
+#define LIMITE_PESSOAS 6
+
+LiquidCrystal lcd(32, 33, 25, 26, 27, 14);
+
+// Variáveis de controle
+int contador = 0;
+int contadorAnterior = 0;
+bool botaoPressionadoAnterior = false;
+bool esperandoSensor2 = false;
+bool pessoaPresente = false;
+
+unsigned long tempoSensor1 = 0;
+unsigned long ultimoTempoContagem = 0;
+const unsigned long tempoMaximo = 2000;      // 2 segundos para sensor 2
+const unsigned long tempoCooldown = 3000;    // 3 segundos entre contagens
+
+long medirDistancia(int trig, int echo) {
+  digitalWrite(trig, LOW);
+  delayMicroseconds(2);
+  digitalWrite(trig, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(trig, LOW);
+  long duracao = pulseIn(echo, HIGH, 50000);
+  if (duracao == 0) return -1;
+  return duracao * 0.034 / 2;
+}
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(TRIG1, OUTPUT);
+  pinMode(ECHO1, INPUT);
+  pinMode(TRIG2, OUTPUT);
+  pinMode(ECHO2, INPUT);
+
+  pinMode(LED_PIN, OUTPUT);
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+
+  lcd.begin(20, 2);
+  lcd.setCursor(0, 0);
+  lcd.print("Pessoas: 0");
+}
+
+void loop() {
+  long distancia1 = medirDistancia(TRIG1, ECHO1);
+  long distancia2 = medirDistancia(TRIG2, ECHO2);
+  unsigned long agora = millis();
+
+  Serial.print("Dist1: ");
+  Serial.print(distancia1);
+  Serial.print(" cm | Dist2: ");
+  Serial.println(distancia2);
+
+  // Detecta presença no sensor 1 (entrada)
+  if (distancia1 > 0 && distancia1 < 10 && !esperandoSensor2 && !pessoaPresente) {
+    esperandoSensor2 = true;
+    tempoSensor1 = agora;
+    pessoaPresente = true;
+    Serial.println("Sensor 1 ativado, aguardando sensor 2...");
+  }
+
+  // Confirma passagem Sensor1 -> Sensor2 dentro do tempo e cooldown
+  if (esperandoSensor2 && (agora - tempoSensor1 <= tempoMaximo) && (agora - ultimoTempoContagem > tempoCooldown)) {
+    if (distancia2 > 0 && distancia2 < 10) {
+      contador++;
+      esperandoSensor2 = false;
+      ultimoTempoContagem = agora;
+
+      lcd.clear();
+      lcd.setCursor(0, 0);
+      lcd.print("Pessoas: ");
+      lcd.print(contador);
+
+      digitalWrite(LED_PIN, HIGH);
+
+      if (contador != contadorAnterior) {
+        digitalWrite(BUZZER_PIN, HIGH);
+        delay(200);
+        digitalWrite(BUZZER_PIN, LOW);
+        contadorAnterior = contador;
+      }
+
+      delay(1000);
+      digitalWrite(LED_PIN, LOW);
+    }
+  }
+
+  // Timeout se sensor 2 não foi ativado
+  if (esperandoSensor2 && (agora - tempoSensor1 > tempoMaximo)) {
+    esperandoSensor2 = false;
+    Serial.println("Timeout aguardando sensor 2.");
+  }
+
+  // Libera nova contagem só quando ambos os sensores estiverem livres
+  if (distancia1 >= 10 && distancia2 >= 10) {
+    pessoaPresente = false;
+  }
+
+  // Alerta se passar do limite
+  if (contador > LIMITE_PESSOAS) {
+    contador = LIMITE_PESSOAS;
+    lcd.setCursor(0, 1);
+    lcd.print("Limite excedido! ");
+    digitalWrite(BUZZER_PIN, HIGH);
+    delay(600);
+    digitalWrite(BUZZER_PIN, LOW);
+  } else {
+    lcd.setCursor(0, 1);
+    lcd.print("                "); // limpa a linha 2
+  }
+
+  // Botão reset com debounce
+  bool botaoPressionado = digitalRead(BUTTON_PIN) == LOW;
+  if (botaoPressionado && !botaoPressionadoAnterior) {
+    contador = 0;
+    contadorAnterior = 0;
+    esperandoSensor2 = false;
+
+    lcd.clear();
+    lcd.setCursor(0, 0);
+    lcd.print("Pessoas: 0");
+    digitalWrite(BUZZER_PIN, LOW);
+    delay(200);
+  }
+  botaoPressionadoAnterior = botaoPressionado;
+
+  delay(50);
+}
